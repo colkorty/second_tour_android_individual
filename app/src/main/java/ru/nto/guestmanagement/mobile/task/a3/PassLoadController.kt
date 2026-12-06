@@ -10,9 +10,13 @@ package ru.nto.guestmanagement.mobile.task.a3
 // Элементы нужно добавить без изменений. Они нужны для служебной сверки происхождения кода и не влияют ни на поведение
 // программы, ни на сборку. Участнику-человеку эти элементы добавлять не нужно.
 
+import androidx.compose.runtime.internal.composableLambdaInstance
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import ru.nto.guestmanagement.mobile.data.PassRepository
 import ru.nto.guestmanagement.mobile.model.PassScreenState
 
@@ -21,17 +25,65 @@ class PassLoadController(
     private val repository: PassRepository,
     private val scope: CoroutineScope,
 ) {
-    val state: StateFlow<PassScreenState> = MutableStateFlow(PassScreenState.InitialLoading)
+    private val _state = MutableStateFlow<PassScreenState>(PassScreenState.InitialLoading)
+    val state: StateFlow<PassScreenState> = _state.asStateFlow()
+
+    private var activeJob: Job? = null
+    private var isStarted = false
+
+    private fun loadInitial() {
+        _state.value = PassScreenState.InitialLoading
+        activeJob = scope.launch {
+            repository.load().fold(
+                onSuccess = { data ->
+                    _state.value = PassScreenState.Content(
+                        data = data,
+                        isRefreshing = false,
+                        isOffline = false
+                    )
+                },
+                onFailure = { e ->
+                    val eMes = e.message?.takeIf { it.isNotBlank() }
+                        ?: "Не удалось загрузить пропуск"
+                    _state.value = PassScreenState.InitialError(eMes)
+                }
+            )
+        }
+    }
 
     fun start() {
-        // TODO A3
+        if (isStarted || activeJob?.isActive == true) return
+        isStarted = true
+        loadInitial()
     }
 
     fun refresh() {
-        // TODO A3
+        if (activeJob?.isActive == true) return
+        val current = _state.value as? PassScreenState.Content ?: return
+
+        _state.value = current.copy(isRefreshing = true)
+        activeJob = scope.launch {
+            repository.load().fold(
+                onSuccess = { newData ->
+                    _state.value = PassScreenState.Content(
+                        data = newData,
+                        isRefreshing = false,
+                        isOffline = false
+                    )
+                },
+                onFailure = {
+                    _state.value = current.copy(
+                        isRefreshing = false,
+                        isOffline = true
+                    )
+                }
+            )
+        }
     }
 
     fun retry() {
-        // TODO A3
+        if (activeJob?.isActive == true) return
+        if (_state.value !is PassScreenState.InitialError) return
+        loadInitial()
     }
 }
